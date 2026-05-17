@@ -1,7 +1,5 @@
 # Netflix Movies and TV Shows Data Analysis using SQL
 
-![](https://github.com/najirh/netflix_sql_project/blob/main/logo.png)
-
 ## Overview
 This project involves a comprehensive analysis of Netflix's movies and TV shows data using SQL. The goal is to extract valuable insights and answer various business questions based on the dataset. The following README provides a detailed account of the project's objectives, business problems, solutions, findings, and conclusions.
 
@@ -44,11 +42,9 @@ CREATE TABLE netflix
 ### 1. Count the Number of Movies vs TV Shows
 
 ```sql
-SELECT 
-    type,
-    COUNT(*)
-FROM netflix
-GROUP BY 1;
+select type, count(distinct show_id)
+from netflix_titles
+group by type;
 ```
 
 **Objective:** Determine the distribution of content types on Netflix.
@@ -56,27 +52,16 @@ GROUP BY 1;
 ### 2. Find the Most Common Rating for Movies and TV Shows
 
 ```sql
-WITH RatingCounts AS (
-    SELECT 
-        type,
-        rating,
-        COUNT(*) AS rating_count
-    FROM netflix
-    GROUP BY type, rating
-),
-RankedRatings AS (
-    SELECT 
-        type,
-        rating,
-        rating_count,
-        RANK() OVER (PARTITION BY type ORDER BY rating_count DESC) AS rank
-    FROM RatingCounts
+with common_ratings 
+AS (
+select type, rating, count(*) counting,
+rank() over(partition by type order by count(*) DESC) AS rnk
+from netflix_titles
+group by type, rating
 )
-SELECT 
-    type,
-    rating AS most_frequent_rating
-FROM RankedRatings
-WHERE rank = 1;
+select type, rating, counting
+from common_ratings
+where rnk = 1;
 ```
 
 **Objective:** Identify the most frequently occurring rating for each type of content.
@@ -94,18 +79,17 @@ WHERE release_year = 2020;
 ### 4. Find the Top 5 Countries with the Most Content on Netflix
 
 ```sql
-SELECT * 
-FROM
-(
-    SELECT 
-        UNNEST(STRING_TO_ARRAY(country, ',')) AS country,
-        COUNT(*) AS total_content
-    FROM netflix
-    GROUP BY 1
-) AS t1
+select TRIM(substring_index(substring_index(country,',',n), ',',-1)) AS single_country,
+COUNT(*) AS total_content
+FROM netflix_titles
+JOIN (
+    SELECT 1 AS n UNION SELECT 2 UNION SELECT 3
+    UNION SELECT 4 UNION SELECT 5
+) numbers ON n <= 1 + LENGTH(country) - LENGTH(REPLACE(country, ',', ''))
 WHERE country IS NOT NULL
+GROUP BY single_country
 ORDER BY total_content DESC
-LIMIT 5;
+LIMIT 5; 
 ```
 
 **Objective:** Identify the top 5 countries with the highest number of content items.
@@ -113,11 +97,12 @@ LIMIT 5;
 ### 5. Identify the Longest Movie
 
 ```sql
-SELECT 
-    *
-FROM netflix
-WHERE type = 'Movie'
-ORDER BY SPLIT_PART(duration, ' ', 1)::INT DESC;
+select title, duration
+from netflix_titles
+where type = 'Movie'
+AND duration IS NOT NULL
+order by CAST(substring_index(duration, ' ', 1) AS UNSIGNED) DESC 
+limit 1;
 ```
 
 **Objective:** Find the movie with the longest duration.
@@ -132,17 +117,12 @@ WHERE TO_DATE(date_added, 'Month DD, YYYY') >= CURRENT_DATE - INTERVAL '5 years'
 
 **Objective:** Retrieve content added to Netflix in the last 5 years.
 
-### 7. Find All Movies/TV Shows by Director 'Rajiv Chilaka'
+### 7. Find all the movies/TV shows by director 'Roman Polański'
 
 ```sql
-SELECT *
-FROM (
-    SELECT 
-        *,
-        UNNEST(STRING_TO_ARRAY(director, ',')) AS director_name
-    FROM netflix
-) AS t
-WHERE director_name = 'Rajiv Chilaka';
+select * 
+from netflix_titles
+where director = 'Roman Polański';
 ```
 
 **Objective:** List all content directed by 'Rajiv Chilaka'.
@@ -150,10 +130,10 @@ WHERE director_name = 'Rajiv Chilaka';
 ### 8. List All TV Shows with More Than 5 Seasons
 
 ```sql
-SELECT *
-FROM netflix
-WHERE type = 'TV Show'
-  AND SPLIT_PART(duration, ' ', 1)::INT > 5;
+select * 
+from netflix_titles
+where type = 'TV Show'
+AND CAST(duration AS UNSIGNED) > 5;
 ```
 
 **Objective:** Identify TV shows with more than 5 seasons.
@@ -161,11 +141,12 @@ WHERE type = 'TV Show'
 ### 9. Count the Number of Content Items in Each Genre
 
 ```sql
-SELECT 
-    UNNEST(STRING_TO_ARRAY(listed_in, ',')) AS genre,
-    COUNT(*) AS total_content
-FROM netflix
-GROUP BY 1;
+select rating, count(*)
+from netflix_titles
+where rating is not NULL
+AND rating not like '% min'
+group by rating
+order by 2 DESC;
 ```
 
 **Objective:** Count the number of content items in each genre.
@@ -174,19 +155,14 @@ GROUP BY 1;
 return top 5 year with highest avg content release!
 
 ```sql
-SELECT 
-    country,
-    release_year,
-    COUNT(show_id) AS total_release,
-    ROUND(
-        COUNT(show_id)::numeric /
-        (SELECT COUNT(show_id) FROM netflix WHERE country = 'India')::numeric * 100, 2
-    ) AS avg_release
-FROM netflix
-WHERE country = 'India'
-GROUP BY country, release_year
-ORDER BY avg_release DESC
-LIMIT 5;
+select release_year, 
+count(*) AS year_content_count,
+ROUND(count(*)/ (select count(*) from netflix_titles where country like '%United States%') *100 ,2) AS avg_release_share
+from netflix_titles
+where country like '%United States%'
+group by release_year
+order by year_content_count DESC
+limit 5;
 ```
 
 **Objective:** Calculate and rank years by the average number of content releases by India.
@@ -214,10 +190,10 @@ WHERE director IS NULL;
 ### 13. Find How Many Movies Actor 'Salman Khan' Appeared in the Last 10 Years
 
 ```sql
-SELECT * 
-FROM netflix
-WHERE casts LIKE '%Salman Khan%'
-  AND release_year > EXTRACT(YEAR FROM CURRENT_DATE) - 10;
+select *
+from netflix_titles
+where date_added >= now() - interval 10 year
+AND `cast` like '%Salman Khan%';
 ```
 
 **Objective:** Count the number of movies featuring 'Salman Khan' in the last 10 years.
@@ -225,14 +201,18 @@ WHERE casts LIKE '%Salman Khan%'
 ### 14. Find the Top 10 Actors Who Have Appeared in the Highest Number of Movies Produced in India
 
 ```sql
-SELECT 
-    UNNEST(STRING_TO_ARRAY(casts, ',')) AS actor,
-    COUNT(*)
-FROM netflix
-WHERE country = 'India'
-GROUP BY actor
-ORDER BY COUNT(*) DESC
-LIMIT 10;
+select TRIM(substring_index(substring_index(`cast`,',',n), ',',-1)) AS single_cast,
+COUNT(*) AS total_contribution
+FROM netflix_titles
+JOIN (
+    SELECT 1 AS n UNION SELECT 2 UNION SELECT 3
+    UNION SELECT 4 UNION SELECT 5 UNION SELECT 6 UNION SELECT 7 UNION SELECT 8 UNION SELECT 9 UNION SELECT 10 UNION SELECT 11 UNION SELECT 12
+) numbers ON n <= 1 + LENGTH(`cast`) - LENGTH(REPLACE(`cast`, ',', ''))
+WHERE `cast` IS NOT NULL
+AND country = 'United States'
+GROUP BY single_cast
+order by 2 DESC
+limit 10;
 ```
 
 **Objective:** Identify the top 10 actors with the most appearances in Indian-produced movies.
@@ -240,44 +220,27 @@ LIMIT 10;
 ### 15. Categorize Content Based on the Presence of 'Kill' and 'Violence' Keywords
 
 ```sql
-SELECT 
-    category,
-    COUNT(*) AS content_count
-FROM (
-    SELECT 
-        CASE 
-            WHEN description ILIKE '%kill%' OR description ILIKE '%violence%' THEN 'Bad'
-            ELSE 'Good'
-        END AS category
-    FROM netflix
-) AS categorized_content
-GROUP BY category;
+WITH new_table AS
+(
+select *,
+CASE
+	WHEN `description` like '%kill%' OR 
+    `description`like '%violence%' THEN 'Violence Content'
+	ELSE 'Good Content'
+END AS Category
+from netflix_titles)
+
+select Category, count(*) 
+from new_table
+group by Category
 ```
 
 **Objective:** Categorize content as 'Bad' if it contains 'kill' or 'violence' and 'Good' otherwise. Count the number of items in each category.
 
-## Findings and Conclusion
 
-- **Content Distribution:** The dataset contains a diverse range of movies and TV shows with varying ratings and genres.
-- **Common Ratings:** Insights into the most common ratings provide an understanding of the content's target audience.
-- **Geographical Insights:** The top countries and the average content releases by India highlight regional content distribution.
-- **Content Categorization:** Categorizing content based on specific keywords helps in understanding the nature of content available on Netflix.
-
-This analysis provides a comprehensive view of Netflix's content and can help inform content strategy and decision-making.
-
-
-
-## Author - Zero Analyst
+## Author - Mohamed Salah
 
 This project is part of my portfolio, showcasing the SQL skills essential for data analyst roles. If you have any questions, feedback, or would like to collaborate, feel free to get in touch!
 
-### Stay Updated and Join the Community
-
-For more content on SQL, data analysis, and other data-related topics, make sure to follow me on social media and join our community:
-
-- **YouTube**: [Subscribe to my channel for tutorials and insights](https://www.youtube.com/@zero_analyst)
-- **Instagram**: [Follow me for daily tips and updates](https://www.instagram.com/zero_analyst/)
-- **LinkedIn**: [Connect with me professionally](https://www.linkedin.com/in/najirr)
-- **Discord**: [Join our community to learn and grow together](https://discord.gg/36h5f2Z5PK)
-
 Thank you for your support, and I look forward to connecting with you!
+
